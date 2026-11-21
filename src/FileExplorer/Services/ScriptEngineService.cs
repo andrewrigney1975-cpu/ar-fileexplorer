@@ -27,8 +27,50 @@ public sealed class ScriptFileItem
 /// UI thread and wait on it without deadlocking.
 public static class ScriptEngineService
 {
-    private const int TimeoutSeconds = 180;
-    private const int MaxStatements = 2_000_000;
+    // The timeout scales with the work handed to the script: a fixed 180s was fine for a handful of
+    // files but killed "Run Action..." on big selections/folders part-way through. Each target path
+    // counts as one item, and a target folder also counts its immediate children (one level only -
+    // folder actions like DeleteFilesInFolder operate on a folder's contents).
+    private const int MinTimeoutSeconds = 180;
+    private const int BaseTimeoutSeconds = 60;
+    private const int SecondsPerItem = 2;
+    private const int MaxTimeoutSeconds = 4 * 60 * 60;
+
+    private const int MinMaxStatements = 2_000_000;
+    private const int StatementsPerItem = 10_000;
+    private const int MaxMaxStatements = 500_000_000;
+
+    internal static TimeSpan TimeoutFor(int itemCount) =>
+        TimeSpan.FromSeconds(Math.Clamp(BaseTimeoutSeconds + (long)SecondsPerItem * itemCount, MinTimeoutSeconds, MaxTimeoutSeconds));
+
+    private static int MaxStatementsFor(int itemCount) =>
+        (int)Math.Clamp((long)StatementsPerItem * itemCount, MinMaxStatements, MaxMaxStatements);
+
+    private static int CountWorkItems(IEnumerable<string> paths)
+    {
+        var count = 0;
+        foreach (var path in paths)
+        {
+            count++;
+            try
+            {
+                if (Directory.Exists(path))
+                {
+                    count += Directory.EnumerateFileSystemEntries(path, "*", new EnumerationOptions
+                    {
+                        RecurseSubdirectories = false,
+                        IgnoreInaccessible = true,
+                    }).Count();
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                // unreadable folder - it still counts as the one item itself
+            }
+        }
+
+        return count;
+    }
 
     public static async Task<ScriptRunResult> RunAsync(
         string code,
@@ -41,14 +83,26 @@ public static class ScriptEngineService
     {
         var log = new List<string>();
 
+        // Snapshot the target paths on the calling (UI) thread - the live pane selection is UI-bound.
+        // Priority mirrors what the script actually sees: an explicit "Run Action..." set, else the
+        // newly-added files of a folder-watch trigger, else the pane's current selection.
+        var targetPaths = explicitSelectionPaths?.ToList()
+            ?? (addedFilePaths is { Count: > 0 } ? addedFilePaths.ToList() : null)
+            ?? (activePane is null
+                ? new List<string>()
+                : activePane.SelectedItems.Count > 0
+                    ? activePane.SelectedItems.Select(i => i.FullPath).ToList()
+                    : activePane.SelectedItem is { } single ? new List<string> { single.FullPath } : new List<string>());
+
         try
         {
             await Task.Run(() =>
             {
+                var itemCount = CountWorkItems(targetPaths);
                 var engine = new Engine(options =>
                 {
-                    options.TimeoutInterval(TimeSpan.FromSeconds(TimeoutSeconds));
-                    options.MaxStatements(MaxStatements);
+                    options.TimeoutInterval(TimeoutFor(itemCount));
+                    options.MaxStatements(MaxStatementsFor(itemCount));
                 });
 
                 BindApi(engine, activePane, mainViewModel, dispatcher, xamlRoot, log, addedFilePaths, explicitSelectionPaths);

@@ -149,6 +149,9 @@ public sealed partial class PreviewPane : UserControl
         TextScroller.Visibility = Visibility.Collapsed;
         CodeScroller.Visibility = Visibility.Collapsed;
         HexPreview.Visibility = Visibility.Collapsed;
+        FolderPreview.Visibility = Visibility.Collapsed;
+        FolderThumbGrid.Children.Clear();
+        _folderLoadToken++;
         IconPreview.Visibility = Visibility.Collapsed;
         AudioArt.Visibility = Visibility.Collapsed;
         _videoBranch = false;
@@ -344,6 +347,11 @@ public sealed partial class PreviewPane : UserControl
             return;
         }
 
+        if (item.IsDirectory && !item.IsRemote && await TryShowFolderPreviewAsync(item))
+        {
+            return;
+        }
+
         IconGlyph.Glyph = item.Glyph;
         IconPreview.Visibility = Visibility.Visible;
     }
@@ -383,6 +391,156 @@ public sealed partial class PreviewPane : UserControl
         {
             return false;
         }
+    }
+
+    /// Folder preview: one tile per file directly inside the folder - deliberately TopDirectoryOnly
+    /// (no recursion into subfolders, so a selected drive root or deep tree stays cheap) and capped
+    /// at FolderPreviewMaxItems. Image files get a real thumbnail via the shared ThumbnailCacheService;
+    /// everything else shows its type glyph.
+    private const int FolderPreviewMaxItems = 120;
+    private const int FolderThumbConcurrency = 4;
+    private int _folderLoadToken;
+
+    private sealed record FolderEntry(string Path, string Name, string Extension, DateTime ModifiedUtc);
+
+    private async Task<bool> TryShowFolderPreviewAsync(FileSystemItem item)
+    {
+        var token = _folderLoadToken;
+        var folder = item.FullPath;
+
+        (List<FolderEntry> Entries, bool Truncated)? listing = await Task.Run(() =>
+        {
+            try
+            {
+                if (!Directory.Exists(folder))
+                {
+                    return ((List<FolderEntry>, bool)?)null;
+                }
+
+                var entries = new List<FolderEntry>();
+                var truncated = false;
+                var options = new EnumerationOptions
+                {
+                    RecurseSubdirectories = false,
+                    IgnoreInaccessible = true,
+                    AttributesToSkip = FileAttributes.Hidden | FileAttributes.System,
+                };
+
+                foreach (var info in new DirectoryInfo(folder).EnumerateFiles("*", options))
+                {
+                    if (AppInternalFiles.IsInternal(info.FullName))
+                    {
+                        continue;
+                    }
+
+                    if (entries.Count >= FolderPreviewMaxItems)
+                    {
+                        truncated = true;
+                        break;
+                    }
+
+                    entries.Add(new FolderEntry(info.FullName, info.Name, info.Extension, info.LastWriteTimeUtc));
+                }
+
+                return (entries, truncated);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                return null;
+            }
+        });
+
+        if (token != _folderLoadToken)
+        {
+            return true; // selection moved on while enumerating - the newer Refresh owns the pane now
+        }
+
+        if (listing is not { } result || result.Entries.Count == 0)
+        {
+            return false; // empty/unreadable folder - fall back to the big folder icon
+        }
+
+        FolderPreviewHeader.Text = result.Truncated
+            ? $"Showing first {result.Entries.Count:N0} files"
+            : $"{result.Entries.Count:N0} file{(result.Entries.Count == 1 ? string.Empty : "s")}";
+
+        var imageSlots = new List<(FolderEntry Entry, Border Slot)>();
+        foreach (var entry in result.Entries)
+        {
+            var slot = new Border
+            {
+                Width = 84,
+                Height = 84,
+                CornerRadius = new CornerRadius(4),
+                Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
+                Child = new FontIcon
+                {
+                    Glyph = IconHelper.GlyphFor(entry.Extension),
+                    FontFamily = new FontFamily("Segoe Fluent Icons"),
+                    FontSize = 32,
+                    Opacity = 0.7,
+                },
+            };
+
+            var tile = new StackPanel { Spacing = 2, Margin = new Thickness(0, 0, 4, 4) };
+            tile.Children.Add(slot);
+            tile.Children.Add(new TextBlock
+            {
+                Text = entry.Name,
+                FontSize = 11,
+                Opacity = 0.75,
+                Width = 84,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextAlignment = TextAlignment.Center,
+            });
+            ToolTipService.SetToolTip(tile, entry.Name);
+            FolderThumbGrid.Children.Add(tile);
+
+            if (IconHelper.IsPreviewableImage(entry.Extension))
+            {
+                imageSlots.Add((entry, slot));
+            }
+        }
+
+        FolderPreview.Visibility = Visibility.Visible;
+
+        // Fill thumbnails in small batches, abandoning the rest as soon as the selection changes so a
+        // quick scroll through folders doesn't queue hundreds of stale thumbnail generations.
+        for (var i = 0; i < imageSlots.Count; i += FolderThumbConcurrency)
+        {
+            if (token != _folderLoadToken)
+            {
+                break;
+            }
+
+            var batch = imageSlots.Skip(i).Take(FolderThumbConcurrency).ToList();
+            var bitmaps = await Task.WhenAll(batch.Select(async b =>
+            {
+                try
+                {
+                    return await ThumbnailCacheService.GetOrCreateAsync(b.Entry.Path, new DateTimeOffset(b.Entry.ModifiedUtc));
+                }
+                catch (Exception)
+                {
+                    return null; // one undecodable image shouldn't break the rest of the grid
+                }
+            }));
+
+            if (token != _folderLoadToken)
+            {
+                break;
+            }
+
+            for (var j = 0; j < batch.Count; j++)
+            {
+                if (bitmaps[j] is { } bitmap)
+                {
+                    batch[j].Slot.Child = new Image { Source = bitmap, Stretch = Stretch.UniformToFill };
+                }
+            }
+        }
+
+        return true;
     }
 
     /// Runs after the image bitmap itself is already showing, so the extra WIC/libheif metadata

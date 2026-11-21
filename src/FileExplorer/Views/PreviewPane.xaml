@@ -81,6 +81,19 @@
                 </ScrollViewer>
             </Grid>
 
+            <!-- Folder selected: thumbnails of the folder's own files (top level only, capped). -->
+            <Grid x:Name="FolderPreview" Visibility="Collapsed" RowSpacing="6">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <TextBlock Grid.Row="0" x:Name="FolderPreviewHeader" FontSize="11" Opacity="0.6" />
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <VariableSizedWrapGrid x:Name="FolderThumbGrid" Orientation="Horizontal"
+                                           ItemWidth="92" ItemHeight="112" />
+                </ScrollViewer>
+            </Grid>
+
             <StackPanel x:Name="IconPreview" Visibility="Collapsed" Spacing="8" VerticalAlignment="Top">
                 <FontIcon x:Name="IconGlyph" FontSize="64" FontFamily="Segoe Fluent Icons"
                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
