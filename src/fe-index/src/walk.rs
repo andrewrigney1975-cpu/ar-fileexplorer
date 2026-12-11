@@ -88,6 +88,21 @@ pub fn child_path(dir: &str, name: &str) -> String {
     s
 }
 
+/// True for UNC paths and mapped network drive letters (Z:\ -> \\server\share). Network
+/// listings are round-trip bound (so they want more requests in flight) and SMB refuses change
+/// notification buffers over 64 KB.
+pub fn is_network(path: &str) -> bool {
+    if path.starts_with(r"\\") {
+        return true;
+    }
+    let b = path.as_bytes();
+    if b.len() >= 2 && b[1] == b':' {
+        let root = to_wide(&format!("{}:\\", b[0] as char));
+        return unsafe { GetDriveTypeW(root.as_ptr()) } == 4; // DRIVE_REMOTE
+    }
+    false
+}
+
 /// Path.GetDirectoryName, for the shapes of path this app indexes.
 pub fn directory_name(path: &str) -> Option<&str> {
     let p = path.trim_end_matches('\\');
@@ -188,7 +203,9 @@ pub fn list_dir(path: &str) -> io::Result<Listing> {
                 let name_len = (*p).FileNameLength as usize / 2;
                 let name_ptr = base.add(offset + name_offset) as *const u16;
                 let name = std::slice::from_raw_parts(name_ptr, name_len);
-                ((*p).NextEntryOffset, (*p).FileAttributes, (*p).EndOfFile, (*p).LastWriteTime, name)
+                // For a reparse point, EaSize holds the reparse tag instead of an EA size.
+                let attrs = present_attributes((*p).FileAttributes, (*p).EaSize);
+                ((*p).NextEntryOffset, attrs, (*p).EndOfFile, (*p).LastWriteTime, name)
             };
 
             let is_dot = name == [b'.' as u16] || name == [b'.' as u16, b'.' as u16];
@@ -204,6 +221,25 @@ pub fn list_dir(path: &str) -> io::Result<Listing> {
     }
 
     Ok(Listing { own_mtime, entries: out })
+}
+
+/// Cloud Files placeholders (OneDrive, Phone Link/CrossDevice, other sync engines) are reparse
+/// points with an IO_REPARSE_TAG_CLOUD* tag. Win32 calls such as GetFileAttributesEx and
+/// FindFirstFile hide that from ordinary processes ("placeholder disguise"), so the C# walk saw
+/// these folders as plain directories and descended into them. A raw directory listing does not
+/// hide the flag, and treating it as a junction would skip every OneDrive folder. Present the
+/// attributes the same way Win32 does.
+pub fn present_attributes(attrs: u32, reparse_tag: u32) -> u32 {
+    if attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 && is_cloud_tag(reparse_tag) {
+        attrs & !FILE_ATTRIBUTE_REPARSE_POINT
+    } else {
+        attrs
+    }
+}
+
+/// IO_REPARSE_TAG_CLOUD and its CLOUD_1..CLOUD_F variants (bits 12-15 vary).
+pub fn is_cloud_tag(tag: u32) -> bool {
+    tag & 0xFFFF_0FFF == 0x9000_001A
 }
 
 /// Attributes, size and mtime of a single path (watcher resolution, root rows).
@@ -556,5 +592,9 @@ mod tests {
         assert_eq!(file_name(r"D:\Data\Sub"), "Sub");
         assert_eq!(child_path(r"C:\", "x"), r"C:\x");
         assert_eq!(child_path(r"C:\a", "x"), r"C:\a\x");
+        assert!(is_cloud_tag(0x9000_001A) && is_cloud_tag(0x9000_701A));
+        assert!(!is_cloud_tag(0xA000_0003)); // mount point / junction
+        assert_eq!(present_attributes(0x100431, 0x9000_701A), 0x100031);
+        assert_eq!(present_attributes(0x410, 0xA000_0003), 0x410);
     }
 }

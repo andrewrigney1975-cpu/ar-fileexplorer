@@ -174,6 +174,7 @@ fn flush(engine: &Arc<Engine>) {
     let mut deletes = Vec::new();
     let mut upserts = Vec::new();
     let mut subtrees: Vec<(String, u16)> = Vec::new();
+    let mut hidden_dirs: HashMap<String, bool> = HashMap::new();
 
     for (path, change) in changes {
         if change.delete {
@@ -184,7 +185,7 @@ fn flush(engine: &Arc<Engine>) {
         }
         let Some(root) = owning_root(&roots, &path) else { continue };
         let Some((attrs, size, mtime)) = walk::stat(&path) else { continue };
-        if walk::is_hidden_or_system(attrs) {
+        if walk::is_hidden_or_system(attrs) || under_hidden_dir(&path, &roots[root], &mut hidden_dirs) {
             continue;
         }
         let is_dir = walk::is_directory(attrs);
@@ -218,6 +219,27 @@ fn flush(engine: &Arc<Engine>) {
     engine.apply_watcher(deletes, upserts, tags);
 }
 
+/// True if any folder between `root` (exclusive) and `path` (exclusive) is hidden or system.
+/// The walk never enters such folders (e.g. %USERPROFILE%\AppData), so the watcher must not add
+/// rows from inside them either - the old C# watcher did, and the next rescan removed them again.
+fn under_hidden_dir(path: &str, root: &str, cache: &mut HashMap<String, bool>) -> bool {
+    let root_len = root.trim_end_matches('\\').len();
+    let mut dir = walk::directory_name(path);
+    while let Some(d) = dir {
+        if d.trim_end_matches('\\').len() <= root_len {
+            return false;
+        }
+        let hidden = *cache
+            .entry(d.to_string())
+            .or_insert_with(|| walk::stat(d).is_some_and(|(a, _, _)| walk::is_hidden_or_system(a)));
+        if hidden {
+            return true;
+        }
+        dir = walk::directory_name(d);
+    }
+    false
+}
+
 fn watch_root(engine: &Arc<Engine>, root: &str, stop: HANDLE) {
     let wide = walk::to_long_wide(root);
     let dir = unsafe {
@@ -237,7 +259,7 @@ fn watch_root(engine: &Arc<Engine>, root: &str, stop: HANDLE) {
     }
     let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
 
-    let mut buf_len = if root.starts_with(r"\\") { NETWORK_BUFFER } else { LOCAL_BUFFER };
+    let mut buf_len = if walk::is_network(root) { NETWORK_BUFFER } else { LOCAL_BUFFER };
     let mut buf = vec![0u64; buf_len as usize / 8];
     let filter = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE;
     let wm = &engine.watch;
@@ -274,6 +296,12 @@ fn watch_root(engine: &Arc<Engine>, root: &str, stop: HANDLE) {
             let err = unsafe { GetLastError() };
             if err == ERROR_NOTIFY_ENUM_DIR {
                 wm.mark_overflow(root);
+                continue;
+            }
+            if err == ERROR_INVALID_PARAMETER && buf_len > NETWORK_BUFFER {
+                // The redirector accepted the request but rejected the buffer size on completion.
+                buf_len = NETWORK_BUFFER;
+                buf = vec![0u64; buf_len as usize / 8];
                 continue;
             }
             crate::log(&format!("watch: '{root}' stopped: error {err}"));

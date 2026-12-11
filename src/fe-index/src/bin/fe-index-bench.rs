@@ -17,13 +17,19 @@ fn main() {
     let (db, mode, paths) = (&args[1], args[2].as_str(), args[3..].to_vec());
 
     let engine = Engine::new(db.clone()).expect("open engine");
+    let user_excluded: Vec<String> = {
+        let conn = rusqlite::Connection::open(db).unwrap();
+        let mut st = conn.prepare("SELECT Path FROM ExcludedPaths").unwrap();
+        st.query_map([], |r| r.get(0)).unwrap().filter_map(Result::ok).collect()
+    };
+    println!("user-excluded paths: {}", user_excluded.len());
     engine.set_exclusions(&ExclusionConfig {
         app_prefixes: vec![],
         contains: vec![r"\AppData\Local\Temp\".into(), r"\AppData\Local\Packages\".into(), r"\AppData\Local\Microsoft\Windows\INetCache\".into()],
         segments: ["Windows", "$Recycle.Bin", "$RECYCLE.BIN", "System Volume Information", "$WinREAgent", "$SysReset", "Recovery",
                    "PerfLogs", "ProgramData", "Temp", "tmp", "Temporary Internet Files", "node_modules", "__pycache__", ".git"]
             .iter().map(|s| s.to_string()).collect(),
-        user_excluded: vec![],
+        user_excluded,
     });
 
     let kind = match mode {

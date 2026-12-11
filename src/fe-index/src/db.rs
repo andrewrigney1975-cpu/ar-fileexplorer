@@ -3,7 +3,7 @@
 //! Schema contract: Advanced Search runs the user's own SQL against Entries / EntriesFts / Meta /
 //! ExcludedPaths, so those keep their names and columns. What changed versus the C# era:
 //! - FileHashes and the Md5Hash column are gone (file hashing was removed from the index).
-//! - IX_Entries_Name and IX_Entries_SizeBytes are dropped: search goes through the trigram FTS
+//! - IX_Entries_Name, IX_Entries_SizeBytes and the legacy IX_Entries_SizeHash are dropped: search goes through the trigram FTS
 //!   index (a LIKE '%x%' can't use a B-tree) and SizeBytes only served the hash backfill. Two fewer
 //!   B-trees to maintain per inserted row.
 //! - Tables built by a full rebuild key Path with a UNIQUE index instead of PRIMARY KEY (a
@@ -64,7 +64,8 @@ pub fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX IF NOT EXISTS IX_Entries_RootPath ON Entries(RootPath);
          DROP TABLE IF EXISTS Entries_build;
          DROP INDEX IF EXISTS IX_Entries_Name;
-         DROP INDEX IF EXISTS IX_Entries_SizeBytes;"
+         DROP INDEX IF EXISTS IX_Entries_SizeBytes;
+         DROP INDEX IF EXISTS IX_Entries_SizeHash;"
     ))?;
 
     // A legacy table (Path TEXT PRIMARY KEY) already has an equivalent unique index; anything

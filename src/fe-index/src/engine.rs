@@ -110,7 +110,7 @@ fn fingerprint(is_dir: bool, size: i64, mtime: i64) -> u64 {
 fn walk_threads(paths: &[String]) -> usize {
     let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
     // Network listings are round-trip bound, so more requests in flight is more throughput.
-    if paths.iter().any(|p| p.starts_with(r"\\")) {
+    if paths.iter().any(|p| walk::is_network(p)) {
         24
     } else {
         cpus.clamp(4, 16)
