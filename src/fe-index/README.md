@@ -56,6 +56,14 @@ Samsung 990 PRO NVMe, warm cache.
 | Rescan after ~1.6k changes (310k) | 29-32 s | 0.55-0.75 s | **~45x** |
 | Watcher: change visible in search | 5 s flush + LIKE scans | ~0.8-1.6 s | - |
 
+**Real-world run**: the user's own 10 index roots (`C:` `F:` NVMe, `E:` `G:` USB HDDs, `S:` pool,
+`T:`-`W:` USB disks, `Z:` mapped NAS share), 3.7M entries, 8 user-excluded folders:
+
+| Scenario | C# | Rust | Speed-up |
+|---|---|---|---|
+| Full index from scratch | 230 s | 24.9 s (17.7 s of it SQLite index/FTS build) | **~9.2x** |
+| Incremental rescan | 230 s + wipe (full rewrite) | 4.4-4.8 s | **~48x** |
+
 Parity: after a full index, and after an incremental rescan following deletes, renames, appends, new
 files and excluded folders, the Entries table is identical to the C# result in all 7 columns, and
 trigram search results match.
@@ -63,8 +71,16 @@ trigram search results match.
 About 70% of a full rebuild is now SQLite building the Path index and the trigram FTS index
 (~0.5 s + ~0.85 s per 300k rows), which is inherent to the schema. The walk itself is ~0.6 s.
 
+## Bugs the real-drive run caught (fixed)
+- OneDrive / Phone Link Cloud Files placeholders: a raw listing reports them as reparse points, so
+  they were skipped like junctions (~34k rows). They are now treated the way GetFileAttributesEx
+  presents them.
+- Mapped network drive letters weren't recognised as network (watcher error 87 on a 512 KB buffer).
+- The watcher (old and new) added files from inside hidden folders such as AppData, which every
+  rescan then removed again. It now checks the parent folders.
+
 ## Not done / next steps
-- Cold-cache and HDD/SMB measurements (all numbers above are warm-cache NVMe).
+- Cold-cache measurements (the numbers above are with the filesystem cache warm).
 - Optional elevated MFT/USN fast path for local NTFS volumes (50-100x for whole drives), behind an
   explicit opt-in. That would follow the existing elevated `--backup-run` helper pattern.
 - MSIX: the `.wapproj` should pick `fe_index.dll` up from the app's output, but a Release package
