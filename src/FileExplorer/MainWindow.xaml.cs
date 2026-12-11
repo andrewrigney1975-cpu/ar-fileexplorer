@@ -157,6 +157,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             MediaWebServer.Instance.Stop();
+            SearchIndexService.Shutdown();
             EncryptedFolderSession.LockAll();
             _viewModel.SaveSession();
             var width = PreviewColumn.ActualWidth > 0 ? PreviewColumn.ActualWidth : _previewExpandedWidth;
@@ -2980,7 +2981,7 @@ public sealed partial class MainWindow : Window
     private async Task ShowDuplicateFinderAsync(string rootPath)
     {
         // When the location is covered by the search index, offer to identify duplicates from the
-        // index's stored sizes + MD5 hashes (no re-reading the tree), with an escape hatch to force
+        // index's stored file sizes (no walk of the tree), with an escape hatch to force
         // the old disk-based walk anyway (e.g. if the index is suspected stale).
         var isIndexed = SearchIndexService.IsPathIndexed(rootPath);
         var useIndex = isIndexed;
@@ -3003,8 +3004,8 @@ public sealed partial class MainWindow : Window
                         new TextBlock
                         {
                             Text = $"“{rootPath}” is covered by the search index. Duplicates will be " +
-                                   "identified from the index's stored file sizes and MD5 hashes, without re-reading " +
-                                   "every file from disk. Files the index has no hash for are still checked on disk.",
+                                   "identified from the index's stored file sizes, without walking the whole folder tree. " +
+                                   "Only files that share a size with another file are read and compared.",
                             TextWrapping = TextWrapping.Wrap,
                         },
                         forceDiskBox,

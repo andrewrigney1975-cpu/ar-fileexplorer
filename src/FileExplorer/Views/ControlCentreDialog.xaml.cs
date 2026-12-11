@@ -47,7 +47,6 @@ public sealed partial class ControlCentreDialog : UserControl
             LoadAboutTileImages();
             PopulateKeyboardShortcuts();
             RefreshSearchIndex();
-            LoadHashScheduleIntoUi();
 
             SyncTaskService.Changed += OnSyncTasksChanged;
             SettingsService.Changed += OnSettingsChanged;
@@ -63,7 +62,6 @@ public sealed partial class ControlCentreDialog : UserControl
             SettingsService.Changed -= OnSettingsChanged;
             SearchIndexService.StatusChanged -= OnSearchIndexStatusChanged;
             StopSearchIndexPolling();
-            StopHashBucketPolling();
         };
     }
 
@@ -86,63 +84,6 @@ public sealed partial class ControlCentreDialog : UserControl
     {
         _searchIndexPollCts?.Cancel();
         _searchIndexPollCts = null;
-    }
-
-    // Separate from the 1s status poll above: GetHashBucketSummary() is a full GROUP BY scan over
-    // every indexed row (millions on a large index), so it runs on a background thread (Task.Run)
-    // on its own much slower cadence rather than inline on the UI thread every second - that
-    // combination is what hung the UI the first time this table was added.
-    private const int HashBucketRefreshSeconds = 120;
-    private CancellationTokenSource? _hashBucketPollCts;
-
-    private void StartHashBucketPolling()
-    {
-        StopHashBucketPolling();
-        var cts = new CancellationTokenSource();
-        _hashBucketPollCts = cts;
-        _ = PollHashBucketsAsync(cts.Token);
-    }
-
-    private void StopHashBucketPolling()
-    {
-        _hashBucketPollCts?.Cancel();
-        _hashBucketPollCts = null;
-    }
-
-    private async Task PollHashBucketsAsync(CancellationToken token)
-    {
-        try
-        {
-            while (true)
-            {
-                var rows = await Task.Run(SearchIndexService.GetHashBucketSummary, token);
-                token.ThrowIfCancellationRequested();
-                ApplyHashBucketRows(rows);
-
-                await Task.Delay(TimeSpan.FromSeconds(HashBucketRefreshSeconds), token);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            // Stopped because the section changed or the dialog closed - not an error.
-        }
-    }
-
-    private void ApplyHashBucketRows(List<SearchIndexService.HashBucketRow> rows)
-    {
-        var displayRows = rows
-            .Select(b => new HashBucketDisplayRow(
-                b.Label,
-                b.Hashed.ToString("N0"),
-                b.Unhashed.ToString("N0"),
-                b.Unhashed == 0 ? "-" : FileExplorer.Models.FileSystemItem.FormatSize(b.UnhashedBytes)))
-            .ToList();
-
-        if (!displayRows.SequenceEqual(_lastHashBucketRows))
-        {
-            HashBucketList.ItemsSource = displayRows;
-            _lastHashBucketRows = displayRows;
-        }
     }
 
     private async Task PollSearchIndexAsync(CancellationToken token)
@@ -168,8 +109,8 @@ public sealed partial class ControlCentreDialog : UserControl
     private void OnSearchIndexStatusChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(RefreshSearchIndex);
 
     /// A mutable row bound in place (ObservableObject + [ObservableProperty]) rather than an
-    /// immutable record - CountDisplay changes on practically every refresh while a scan or hash
-    /// backfill is running, and reassigning ListView.ItemsSource to a whole new list every time
+    /// immutable record - CountDisplay changes on practically every refresh while a scan
+    /// is running, and reassigning ListView.ItemsSource to a whole new list every time
     /// (even an equal-by-value one) makes it visibly flash/flicker as every container gets torn
     /// down and rebuilt. Mutating CountDisplay in place instead only updates that one TextBlock's
     /// binding - see RefreshSearchIndex, which reconciles _searchIndexRootRows against the current
@@ -183,10 +124,6 @@ public sealed partial class ControlCentreDialog : UserControl
     }
 
     private readonly ObservableCollection<SearchIndexRootRow> _searchIndexRootRows = new();
-
-    private sealed record HashBucketDisplayRow(string Label, string HashedDisplay, string UnhashedDisplay, string UnhashedBytesDisplay);
-
-    private List<HashBucketDisplayRow> _lastHashBucketRows = new();
 
     private void RefreshSearchIndex()
     {
@@ -241,15 +178,12 @@ public sealed partial class ControlCentreDialog : UserControl
         SearchIndexRootsEmptyText.Visibility = roots.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         RebuildSearchIndexButton.IsEnabled = roots.Count > 0 && !SearchIndexService.IsScanning;
 
-        var isBusy = SearchIndexService.IsScanning || SearchIndexService.IsHashing;
+        var isBusy = SearchIndexService.IsScanning;
         SearchIndexProgressRing.IsActive = isBusy;
         SearchIndexProgressRing.Visibility = isBusy ? Visibility.Visible : Visibility.Collapsed;
 
         var dbSizeDisplay = FileExplorer.Models.FileSystemItem.FormatSize(SearchIndexService.DatabaseSizeBytes);
 
-        // IsScanning always wins the label even though the two can't actually overlap (BackfillLoop
-        // pauses itself entirely while a scan runs) - this ordering just makes that priority explicit
-        // rather than relying on the mutual-exclusion holding forever.
         // A deep write-queue backlog means the walker is paused on backpressure - EntryCount and
         // CurrentScanPath both genuinely stop moving until the writer catches up, however long that
         // takes. Surfacing the queue depth here is what keeps the label moving during that stretch,
@@ -259,12 +193,12 @@ public sealed partial class ControlCentreDialog : UserControl
             ? $" Writer catching up ({pendingWrites:N0} batches queued)..."
             : string.Empty;
 
-        SearchIndexStatusText.Text = SearchIndexService.IsScanning
+        SearchIndexStatusText.Text = SearchIndexService.IsFinalizing
+            ? $"Finishing up (building the search index)... {SearchIndexService.EntryCount:N0} entries walked."
+            : SearchIndexService.IsScanning
             ? $"Indexing... {SearchIndexService.EntryCount:N0} entries so far, {dbSizeDisplay} on disk.{backlogSuffix}"
-            : SearchIndexService.IsHashing
-                ? $"Hashing... {SearchIndexService.HashedThisSweepCount:N0} files hashed so far this pass, {dbSizeDisplay} on disk."
-                : SearchIndexService.LastScanUtc is { } lastScan
-                    ? $"{SearchIndexService.EntryCount:N0} entries indexed, {dbSizeDisplay} on disk. Last full scan: {FileExplorer.Models.FileSystemItem.FormatDate(lastScan.ToLocalTime())}."
+            : SearchIndexService.LastScanUtc is { } lastScan
+                    ? $"{SearchIndexService.EntryCount:N0} entries indexed, {dbSizeDisplay} on disk. Last scan: {FileExplorer.Models.FileSystemItem.FormatDate(lastScan.ToLocalTime())}."
                     : roots.Count == 0
                         ? "Add a folder or drive below to start indexing."
                         : "Not scanned yet.";
@@ -277,16 +211,6 @@ public sealed partial class ControlCentreDialog : UserControl
         else
         {
             SearchIndexCurrentPathText.Visibility = Visibility.Collapsed;
-        }
-
-        if (SearchIndexService.BackfillPausedUntilUtc is { } pausedUntil)
-        {
-            PauseHashingButton.Content = "Resume hashing";
-            SearchIndexStatusText.Text += $" Hashing paused until {FileExplorer.Models.FileSystemItem.FormatDate(pausedUntil.ToLocalTime())}.";
-        }
-        else
-        {
-            PauseHashingButton.Content = "Pause hashing (6h)";
         }
 
         RefreshBrowserIntegrationStatus();
@@ -391,51 +315,6 @@ public sealed partial class ControlCentreDialog : UserControl
         RefreshSearchIndex();
     }
 
-    private void PauseHashing_Click(object sender, RoutedEventArgs e)
-    {
-        SearchIndexService.PauseBackfill(
-            SearchIndexService.BackfillPausedUntilUtc is null ? TimeSpan.FromHours(6) : TimeSpan.Zero);
-        RefreshSearchIndex();
-    }
-
-    /// True while LoadHashScheduleIntoUi is pushing saved values into the controls, so their
-    /// Toggled/TimeChanged handlers below don't immediately treat that as a user edit and write the
-    /// same value straight back out (or fire a save mid-load with only some of the three fields set).
-    private bool _suppressHashScheduleEvents;
-
-    private void LoadHashScheduleIntoUi()
-    {
-        var schedule = SearchIndexService.BackfillSchedule;
-        _suppressHashScheduleEvents = true;
-        try
-        {
-            HashScheduleToggle.IsOn = schedule.Enabled;
-            HashScheduleStartPicker.Time = schedule.Start.ToTimeSpan();
-            HashScheduleEndPicker.Time = schedule.End.ToTimeSpan();
-        }
-        finally
-        {
-            _suppressHashScheduleEvents = false;
-        }
-    }
-
-    private void HashScheduleToggle_Toggled(object sender, RoutedEventArgs e) => SaveHashSchedule();
-
-    private void HashScheduleTime_Changed(object sender, TimePickerValueChangedEventArgs e) => SaveHashSchedule();
-
-    private void SaveHashSchedule()
-    {
-        if (_suppressHashScheduleEvents)
-        {
-            return;
-        }
-
-        SearchIndexService.BackfillSchedule = new HashBackfillSchedule(
-            HashScheduleToggle.IsOn,
-            TimeOnly.FromTimeSpan(HashScheduleStartPicker.Time),
-            TimeOnly.FromTimeSpan(HashScheduleEndPicker.Time));
-    }
-
     private void ShowExcludedPaths_Click(object sender, RoutedEventArgs e) => RefreshExcludedPaths();
 
     private async void RemoveExcludedPath_Click(object sender, RoutedEventArgs e)
@@ -484,12 +363,10 @@ public sealed partial class ControlCentreDialog : UserControl
         {
             RefreshSearchIndex();
             StartSearchIndexPolling();
-            StartHashBucketPolling();
         }
         else
         {
             StopSearchIndexPolling();
-            StopHashBucketPolling();
         }
         PreferencesPanel.Visibility = ReferenceEquals(SectionList.SelectedItem, PreferencesNavItem) ? Visibility.Visible : Visibility.Collapsed;
         KeyboardShortcutsPanel.Visibility = ReferenceEquals(SectionList.SelectedItem, KeyboardShortcutsNavItem) ? Visibility.Visible : Visibility.Collapsed;

@@ -71,6 +71,25 @@
     </Content>
   </ItemGroup>
 
+  <!-- Native search-index engine (Rust, src/fe-index): built with cargo on every build (a no-op
+       in well under a second when nothing changed) and copied next to the exe, where
+       NativeIndex's DllImport("fe_index") finds it. Always the release profile, even in a Debug
+       app build - the indexer's speed is the point of it, and a debug Rust build is ~10x slower.
+       Added from inside a target (not a static item) because the DLL doesn't exist until cargo
+       has run, and static items are evaluated before any target runs. Requires the Rust toolchain
+       (rustup, x86_64-pc-windows-msvc) on PATH. -->
+  <PropertyGroup>
+    <FeIndexDir>$(MSBuildProjectDirectory)\..\fe-index</FeIndexDir>
+    <FeIndexDll>$(FeIndexDir)\target\release\fe_index.dll</FeIndexDll>
+  </PropertyGroup>
+  <Target Name="BuildFeIndex" BeforeTargets="AssignTargetPaths">
+    <Exec Command="cargo build --release --lib --manifest-path &quot;$(FeIndexDir)\Cargo.toml&quot;" ConsoleToMSBuild="true" />
+    <Error Condition="!Exists('$(FeIndexDll)')" Text="cargo did not produce $(FeIndexDll)" />
+    <ItemGroup>
+      <None Include="$(FeIndexDll)" Link="fe_index.dll" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+
   <!-- Auto-incrementing build counter, combined with the hand-set Major/Minor above into a
        major.minor.build version string (e.g. "1.00.037") and embedded as an assembly metadata
        attribute so AppVersionInfo can read it back at runtime for the Control Centre's About tab. -->

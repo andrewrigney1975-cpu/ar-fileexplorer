@@ -77,11 +77,11 @@ public static class DuplicateFinderService
         }, cancellationToken);
     }
 
-    /// Index-backed duplicate scan: groups files using the size and MD5 hash the search index already
-    /// stores, so most of the tree is never touched on disk. Only valid when the location is covered
-    /// by the search index - see SearchIndexService.IsPathIndexed. Files the index has no hash for
-    /// (hashing was skipped, too slow, or failed during indexing) are hashed from disk here so the
-    /// result is still complete, and index rows whose file has since vanished are dropped.
+    /// Index-backed duplicate scan: takes every file's size from the search index instead of walking
+    /// the tree, so only files that share a size with another file are ever opened - and those are
+    /// hashed from disk here (the index stores no hashes). Only valid when the location is covered
+    /// by the search index - see SearchIndexService.IsPathIndexed. Index rows whose file has since
+    /// vanished are dropped.
     public static Task<List<List<string>>> FindDuplicatesFromIndexAsync(string rootPath, CancellationToken cancellationToken)
     {
         return Task.Run(() =>
@@ -120,9 +120,7 @@ public static class DuplicateFinderService
                 var byHash = new Dictionary<string, List<string>>();
                 foreach (var file in candidates)
                 {
-                    // A valid indexed hash is 32 hex chars; anything else (null = not yet backfilled,
-                    // "" = backfill tried and the file was unreadable) means hash it from disk now.
-                    var hash = file.Md5Hash is { Length: 32 } indexed ? indexed : HashFromDisk(file.Path);
+                    var hash = HashFromDisk(file.Path);
                     if (hash is null)
                     {
                         continue;
@@ -144,8 +142,7 @@ public static class DuplicateFinderService
         }, cancellationToken);
     }
 
-    /// MD5 of a file read from disk, matching the hash the index stores, so index-supplied and
-    /// disk-computed hashes are directly comparable within one scan.
+    /// MD5 of a file read from disk.
     private static string? HashFromDisk(string path)
     {
         try

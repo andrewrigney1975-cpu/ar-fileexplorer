@@ -87,9 +87,8 @@ public static class AdvancedSearchQueryService
     /// before the first scan) - this list mirrors SearchIndexService.EnsureSchema's CREATE TABLEs.
     public static readonly IReadOnlyDictionary<string, string[]> SchemaTablesAndColumns = new Dictionary<string, string[]>
     {
-        ["Entries"] = new[] { "Path", "Name", "DirectoryPath", "IsDirectory", "SizeBytes", "ModifiedTicks", "RootPath", "ScanGeneration", "Md5Hash" },
+        ["Entries"] = new[] { "Path", "Name", "DirectoryPath", "IsDirectory", "SizeBytes", "ModifiedTicks", "RootPath", "ScanGeneration" },
         ["EntriesFts"] = new[] { "Name" },
-        ["FileHashes"] = new[] { "DirectoryPath", "Name", "SizeBytes", "ModifiedTicks", "Md5Hash", "HashedUtcTicks" },
         ["Meta"] = new[] { "Key", "Value" },
         ["ExcludedPaths"] = new[] { "Path", "AddedUtcTicks" },
     };
