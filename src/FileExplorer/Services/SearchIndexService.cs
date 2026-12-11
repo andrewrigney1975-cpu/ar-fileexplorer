@@ -247,7 +247,7 @@ public static class SearchIndexService
 
         // An empty index gets the much faster bulk-load path; otherwise only the new root is
         // walked, leaving every other root's rows untouched.
-        _ = EntryCount == 0 && !IsScanning
+        _ = NeedsInitialBuild && !IsScanning
             ? RebuildAsync(CancellationToken.None)
             : RebuildRootAsync(normalized, CancellationToken.None);
     }
@@ -277,6 +277,11 @@ public static class SearchIndexService
     }
 
     // ================================================================= scans
+
+    /// No scan has ever completed (or the index is empty): use the bulk build. Not just
+    /// "EntryCount == 0" - the live watchers can add a row or two before the first scan starts,
+    /// which used to push a brand-new index onto the ~3x slower incremental path.
+    private static bool NeedsInitialBuild => LastScanUtc is null || EntryCount == 0;
 
     /// "Rebuild now": a from-scratch rebuild of every configured root. Uses the native bulk path -
     /// rows are loaded into a fresh table with no indexes, the indexes and trigram search table are
@@ -368,7 +373,7 @@ public static class SearchIndexService
                 LoggingService.LogInfo("SearchIndexService.PeriodicRescanLoopAsync", $"Index stale (LastScanUtc={LastScanUtc:o}) - incremental rescan");
 
                 // Never scanned (or the index is empty): bulk build. Otherwise only the changes.
-                await (EntryCount == 0
+                await (NeedsInitialBuild
                     ? RebuildAsync(CancellationToken.None)
                     : RunScanAsync(() => NativeIndex.ScanRootsIncremental(roots), "PeriodicRescan", CancellationToken.None)).ConfigureAwait(false);
             }
