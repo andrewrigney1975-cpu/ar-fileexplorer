@@ -1812,6 +1812,14 @@ public sealed partial class PaneView : UserControl
         menu.Items.Add(NewMenuItem("Cut", "", () => SetClipboardFromSelection(selection, isCut: true)));
         menu.Items.Add(NewMenuItem("Copy", "", () => SetClipboardFromSelection(selection, isCut: false)));
 
+        // Into the right-clicked folder - handy in a full listing where blank space to right-click
+        // is scarce (the blank list footer and Ctrl+Shift+V cover the current folder).
+        if (selection.Count == 1 && selection[0].IsDirectory && !isRestrictedScheme
+            && BuildPasteAdvancedSubMenu(selection[0].FullPath) is { } pasteAdvancedInto)
+        {
+            menu.Items.Add(pasteAdvancedInto);
+        }
+
         if (selection.Count == 1)
         {
             // Same inline editor F2 uses for a single item - the pattern/regex/GUID dialog
@@ -2119,7 +2127,7 @@ public sealed partial class PaneView : UserControl
         var paste = NewMenuItem("Paste", "", () => FileClipboardService.Instance.PasteInto(ViewModel!.CurrentPath));
         paste.IsEnabled = FileClipboardService.Instance.HasContent;
         menu.Items.Add(paste);
-        if (BuildPasteAdvancedSubMenu() is { } pasteAdvanced)
+        if (BuildPasteAdvancedSubMenu(ViewModel!.CurrentPath) is { } pasteAdvanced)
         {
             menu.Items.Add(pasteAdvanced);
         }
@@ -2150,43 +2158,107 @@ public sealed partial class PaneView : UserControl
         return menu;
     }
 
-    /// "Paste Advanced" > Paste as Junction / Paste as Symbolic Link - only offered when the
-    /// clipboard holds a copy (not a cut) and this is a real local folder.
-    private MenuFlyoutSubItem? BuildPasteAdvancedSubMenu()
+    /// "Paste Advanced" > Paste as Junction / Paste as Symbolic Link into destination. Reached three
+    /// ways: the empty-space menu (current folder), a single folder's item menu (into that folder -
+    /// for a listing with no blank space left to right-click), and Ctrl+Shift+V (ShowPasteAdvancedMenu).
+    /// Only offered when the clipboard holds a copy (not a cut) and destination is a real local folder.
+    private MenuFlyoutSubItem? BuildPasteAdvancedSubMenu(string destination)
     {
-        if (ViewModel is null
-            || RemotePathService.IsRemote(ViewModel.CurrentPath)
-            || FileClipboardService.Instance is not { HasContent: true, IsCut: false, Paths: { } paths })
+        if (!TryGetLinkPasteSources(destination, out var paths))
         {
             return null;
         }
 
         var subMenu = new MenuFlyoutSubItem { Text = "Paste Advanced", Icon = new FontIcon { Glyph = "\uE77F" } };
+        foreach (var item in BuildPasteAsLinkItems(destination, paths))
+        {
+            subMenu.Items.Add(item);
+        }
 
-        var junction = NewMenuItem("Paste as Junction", "\uE71B", async () => await PasteAsLinksAsync(LinkPasteKind.Junction));
+        return subMenu;
+    }
+
+    /// Ctrl+Shift+V: pops the same two choices as a small menu near the selection (or the top of
+    /// the listing), targeting the current folder.
+    public void ShowPasteAdvancedMenu()
+    {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
+        var menu = new MenuFlyout();
+        if (TryGetLinkPasteSources(ViewModel.CurrentPath, out var paths))
+        {
+            foreach (var item in BuildPasteAsLinkItems(ViewModel.CurrentPath, paths))
+            {
+                menu.Items.Add(item);
+            }
+        }
+        else
+        {
+            menu.Items.Add(new MenuFlyoutItem
+            {
+                Text = FileClipboardService.Instance.IsCut && FileClipboardService.Instance.HasContent
+                    ? "Links can only be pasted from a Copy, not a Cut"
+                    : "Copy items first to paste them as links",
+                IsEnabled = false,
+            });
+        }
+
+        var anchor = ItemsList.SelectedItem is { } selected && ItemsList.ContainerFromItem(selected) is FrameworkElement container
+            ? container.TransformToVisual(ItemsList).TransformPoint(new Windows.Foundation.Point(24, container.ActualHeight))
+            : new Windows.Foundation.Point(24, 8);
+        menu.ShowAt(ItemsList, new FlyoutShowOptions { Position = anchor });
+    }
+
+    private static bool TryGetLinkPasteSources(string destination, out IReadOnlyList<string> paths)
+    {
+        paths = Array.Empty<string>();
+
+        // Directory.Exists rules out every virtual scheme (virtual folders, encrypted-folder
+        // content, archives) as well as a folder that's since gone; remote paths are checked
+        // explicitly since a link can't be made on an FTP/SFTP server.
+        if (RemotePathService.IsRemote(destination)
+            || !Directory.Exists(destination)
+            || FileClipboardService.Instance is not { HasContent: true, IsCut: false, Paths: { } copied })
+        {
+            return false;
+        }
+
+        paths = copied;
+        return true;
+    }
+
+    private List<MenuFlyoutItem> BuildPasteAsLinkItems(string destination, IReadOnlyList<string> paths)
+    {
+        var junction = NewMenuItem("Paste as Junction", "\uE71B", async () => await PasteAsLinksAsync(LinkPasteKind.Junction, destination));
         junction.IsEnabled = LinkPasteService.HasLinkableItems(paths, LinkPasteKind.Junction);
         if (!junction.IsEnabled)
         {
             ToolTipService.SetToolTip(junction, "Junctions can only point at folders");
         }
 
-        var symbolic = NewMenuItem("Paste as Symbolic Link", "\uE71B", async () => await PasteAsLinksAsync(LinkPasteKind.SymbolicLink));
+        var symbolic = NewMenuItem("Paste as Symbolic Link", "\uE71B", async () => await PasteAsLinksAsync(LinkPasteKind.SymbolicLink, destination));
         symbolic.IsEnabled = LinkPasteService.HasLinkableItems(paths, LinkPasteKind.SymbolicLink);
 
-        subMenu.Items.Add(junction);
-        subMenu.Items.Add(symbolic);
-        return subMenu;
+        return new List<MenuFlyoutItem> { junction, symbolic };
     }
 
-    private async Task PasteAsLinksAsync(LinkPasteKind kind)
+    private async Task PasteAsLinksAsync(LinkPasteKind kind, string destination)
     {
         if (ViewModel is null || FileClipboardService.Instance.Paths is not { Count: > 0 } paths)
         {
             return;
         }
 
-        var outcome = await LinkPasteService.CreateLinksAsync(paths, ViewModel.CurrentPath, kind);
-        ViewModel.Refresh(outcome.Created.FirstOrDefault());
+        var outcome = await LinkPasteService.CreateLinksAsync(paths, destination, kind);
+
+        // Pasted into the current folder: select the new link. Pasted into a subfolder (from its
+        // item menu): keep that folder selected - the links are inside it, not in this listing.
+        var intoCurrentFolder = string.Equals(
+            Path.TrimEndingDirectorySeparator(destination), Path.TrimEndingDirectorySeparator(ViewModel.CurrentPath), StringComparison.OrdinalIgnoreCase);
+        ViewModel.Refresh(intoCurrentFolder ? outcome.Created.FirstOrDefault() : destination);
 
         if (outcome.Errors.Count > 0)
         {
@@ -2197,7 +2269,6 @@ public sealed partial class PaneView : UserControl
             await ShowErrorAsync(title, string.Join("\n", outcome.Errors));
         }
     }
-
     /// A virtual folder's root has no real directory behind it, so most of the ordinary empty-space
     /// actions (Paste, New folder, Find Duplicates, Analyse Folder, ...) don't apply here.
     private MenuFlyout BuildVirtualFolderEmptySpaceContextMenu(string virtualFolderId)
