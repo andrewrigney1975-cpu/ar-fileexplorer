@@ -2350,6 +2350,14 @@ public sealed partial class MainWindow : Window
 
     private void NewFolderButton_Click(object sender, RoutedEventArgs e)
     {
+        // Prefer the pane view's path: it handles remote/encrypted folders and opens the inline
+        // rename editor on the new folder, exactly like the context-menu "New folder".
+        if (_activePaneView is { } paneView)
+        {
+            paneView.CreateNewFolderHere();
+            return;
+        }
+
         if (_viewModel.SelectedTab is not { } tab)
         {
             return;

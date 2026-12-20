@@ -1316,15 +1316,35 @@ public sealed partial class PaneView : UserControl
             return;
         }
 
-        var point = container.TransformToVisual(null).TransformPoint(new Windows.Foundation.Point(0, 0));
-
-        RenamePopup.XamlRoot = XamlRoot;
+        // RenamePopup lives in this pane's visual tree, so its offsets are relative to the popup's
+        // own layout position, not the window. Using window coordinates double-counted the pane's
+        // origin and pushed the editor off the right edge whenever the pane wasn't at the window's
+        // left edge (e.g. the right pane, or a wide activity bar + drive tree).
+        var itemOrigin = container.TransformToVisual(null).TransformPoint(new Windows.Foundation.Point(0, 0));
+        var popupOrigin = RenamePopup.TransformToVisual(null).TransformPoint(new Windows.Foundation.Point(0, 0));
+        var point = new Windows.Foundation.Point(itemOrigin.X - popupOrigin.X, itemOrigin.Y - popupOrigin.Y);
         RenamePopup.HorizontalOffset = point.X + 8;
         RenamePopup.VerticalOffset = point.Y + Math.Max(0, (container.ActualHeight - 32) / 2);
 
         _renamingItem = item;
         RenameTextBox.Text = item.Name;
+        _renameOpenedAt = Environment.TickCount64;
         RenamePopup.IsOpen = true;
+
+        FocusRenameBox();
+        // A just-closed context menu (or a toolbar button the user clicked) restores focus to its
+        // previous owner a beat after we get here; re-assert focus once that settles.
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FocusRenameBox);
+    }
+
+    private long _renameOpenedAt;
+
+    private void FocusRenameBox()
+    {
+        if (!RenamePopup.IsOpen || _renamingItem is not { } item)
+        {
+            return;
+        }
 
         RenameTextBox.Focus(FocusState.Programmatic);
         RenameTextBox.SelectionStart = 0;
@@ -1354,7 +1374,18 @@ public sealed partial class PaneView : UserControl
         }
     }
 
-    private void RenameTextBox_LostFocus(object sender, RoutedEventArgs e) => CommitRename();
+    private void RenameTextBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        // Focus stolen right after opening (MenuFlyout / toolbar button focus restore) - not the
+        // user leaving the editor. Committing here would close the popup before it was ever usable.
+        if (RenamePopup.IsOpen && Environment.TickCount64 - _renameOpenedAt < 500)
+        {
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FocusRenameBox);
+            return;
+        }
+
+        CommitRename();
+    }
 
     private async void CommitRename()
     {
@@ -2220,7 +2251,9 @@ public sealed partial class PaneView : UserControl
         }
     }
 
-    private async void CreateNewFolderHere()
+    /// Also called by MainWindow's toolbar New Folder button, so it gets the same inline rename
+    /// (and remote/encrypted handling) as the context menu.
+    public async void CreateNewFolderHere()
     {
         if (ViewModel is null)
         {
