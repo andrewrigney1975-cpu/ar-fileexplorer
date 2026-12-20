@@ -44,6 +44,8 @@
     <Compile Include="..\..\src\FileExplorer\Services\WebAssets.cs" Link="Sources\WebAssets.cs" />
     <Compile Include="..\..\src\FileExplorer\Models\ImageConversion.cs" Link="Sources\ImageConversion.cs" />
     <Compile Include="..\..\src\FileExplorer\Services\ImageConversionService.cs" Link="Sources\ImageConversionService.cs" />
+    <Compile Include="..\..\src\FileExplorer\Services\ReparsePointService.cs" Link="Sources\ReparsePointService.cs" />
+    <Compile Include="..\..\src\FileExplorer\Services\LinkPasteService.cs" Link="Sources\LinkPasteService.cs" />
   </ItemGroup>
 
 </Project>

@@ -39,6 +39,15 @@ public partial class App : Application
             return;
         }
 
+        // "Paste as Symbolic Link" without Developer Mode relaunches this exe elevated (one UAC
+        // prompt) just to create the links - no window, no background services.
+        if (LinkPasteService.DetectElevatedLaunch(Environment.GetCommandLineArgs(), out var linkRequestFile))
+        {
+            LinkPasteService.RunElevated(linkRequestFile);
+            Environment.Exit(0);
+            return;
+        }
+
         try
         {
             _host = Host.CreateDefaultBuilder()
