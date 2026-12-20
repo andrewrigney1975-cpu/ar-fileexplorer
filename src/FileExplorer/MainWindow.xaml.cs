@@ -100,6 +100,7 @@ public sealed partial class MainWindow : Window
         _ = new ColumnSplitterController(PreviewSplitter, PreviewColumn, invert: true, min: 240, max: 600);
 
         var savedLayout = LayoutSettingsService.Load();
+        WindowPlacementHelper.Apply(WinRT.Interop.WindowNative.GetWindowHandle(this), savedLayout.Window);
 
         _previewExpandedWidth = savedLayout.PreviewWidth ?? PreviewColumn.ActualWidth;
         PreviewColumn.Width = new GridLength(_previewExpandedWidth);
@@ -162,7 +163,8 @@ public sealed partial class MainWindow : Window
             _viewModel.SaveSession();
             var width = PreviewColumn.ActualWidth > 0 ? PreviewColumn.ActualWidth : _previewExpandedWidth;
             var railWidth = RailColumn.ActualWidth > 0 ? RailColumn.ActualWidth : (double?)null;
-            LayoutSettingsService.Save(new LayoutState(width, TerminalToggleButton.IsChecked == true, PreviewToggleButton.IsChecked == true, railWidth));
+            var windowBounds = WindowPlacementHelper.Capture(WinRT.Interop.WindowNative.GetWindowHandle(this)) ?? savedLayout.Window;
+            LayoutSettingsService.Save(new LayoutState(width, TerminalToggleButton.IsChecked == true, PreviewToggleButton.IsChecked == true, railWidth, windowBounds));
         };
 
         _ = RailDiskActivityLoopAsync();

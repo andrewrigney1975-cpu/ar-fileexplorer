@@ -2119,6 +2119,11 @@ public sealed partial class PaneView : UserControl
         var paste = NewMenuItem("Paste", "", () => FileClipboardService.Instance.PasteInto(ViewModel!.CurrentPath));
         paste.IsEnabled = FileClipboardService.Instance.HasContent;
         menu.Items.Add(paste);
+        if (BuildPasteAdvancedSubMenu() is { } pasteAdvanced)
+        {
+            menu.Items.Add(pasteAdvanced);
+        }
+
         menu.Items.Add(NewMenuItem("New folder", "", CreateNewFolderHere));
         if (ViewModel is not null && !RemotePathService.IsRemote(ViewModel.CurrentPath))
         {
@@ -2143,6 +2148,54 @@ public sealed partial class PaneView : UserControl
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(NewMenuItem("Refresh", "", () => ViewModel?.Refresh()));
         return menu;
+    }
+
+    /// "Paste Advanced" > Paste as Junction / Paste as Symbolic Link - only offered when the
+    /// clipboard holds a copy (not a cut) and this is a real local folder.
+    private MenuFlyoutSubItem? BuildPasteAdvancedSubMenu()
+    {
+        if (ViewModel is null
+            || RemotePathService.IsRemote(ViewModel.CurrentPath)
+            || FileClipboardService.Instance is not { HasContent: true, IsCut: false, Paths: { } paths })
+        {
+            return null;
+        }
+
+        var subMenu = new MenuFlyoutSubItem { Text = "Paste Advanced", Icon = new FontIcon { Glyph = "\uE77F" } };
+
+        var junction = NewMenuItem("Paste as Junction", "\uE71B", async () => await PasteAsLinksAsync(LinkPasteKind.Junction));
+        junction.IsEnabled = LinkPasteService.HasLinkableItems(paths, LinkPasteKind.Junction);
+        if (!junction.IsEnabled)
+        {
+            ToolTipService.SetToolTip(junction, "Junctions can only point at folders");
+        }
+
+        var symbolic = NewMenuItem("Paste as Symbolic Link", "\uE71B", async () => await PasteAsLinksAsync(LinkPasteKind.SymbolicLink));
+        symbolic.IsEnabled = LinkPasteService.HasLinkableItems(paths, LinkPasteKind.SymbolicLink);
+
+        subMenu.Items.Add(junction);
+        subMenu.Items.Add(symbolic);
+        return subMenu;
+    }
+
+    private async Task PasteAsLinksAsync(LinkPasteKind kind)
+    {
+        if (ViewModel is null || FileClipboardService.Instance.Paths is not { Count: > 0 } paths)
+        {
+            return;
+        }
+
+        var outcome = await LinkPasteService.CreateLinksAsync(paths, ViewModel.CurrentPath, kind);
+        ViewModel.Refresh(outcome.Created.FirstOrDefault());
+
+        if (outcome.Errors.Count > 0)
+        {
+            var what = kind == LinkPasteKind.Junction ? "junction" : "symbolic link";
+            var title = outcome.Created.Count == 0 && outcome.Errors.Count == 1
+                ? $"Couldn't create the {what}"
+                : $"Some {what}s couldn't be created";
+            await ShowErrorAsync(title, string.Join("\n", outcome.Errors));
+        }
     }
 
     /// A virtual folder's root has no real directory behind it, so most of the ordinary empty-space
