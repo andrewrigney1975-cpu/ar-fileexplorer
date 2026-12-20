@@ -53,6 +53,7 @@
             <KeyboardAccelerator Modifiers="Control" Key="C" Invoked="CopyAccelerator_Invoked" />
             <KeyboardAccelerator Modifiers="Control" Key="X" Invoked="CutAccelerator_Invoked" />
             <KeyboardAccelerator Modifiers="Control" Key="V" Invoked="PasteAccelerator_Invoked" />
+            <KeyboardAccelerator Modifiers="Control,Shift" Key="V" Invoked="PasteAdvancedAccelerator_Invoked" />
             <!-- Driven by the active pane's tracked selection (ActivePane.SelectedItems), not
                  literal keyboard focus - a routed-KeyDown handler on the ListView never fires after
                  a marquee-drag multi-select, since dragging over empty space never focuses it. -->

@@ -486,6 +486,7 @@ public sealed partial class ControlCentreDialog : UserControl
             ("Ctrl+X", "Cut"),
             ("Ctrl+C", "Copy"),
             ("Ctrl+V", "Paste"),
+            ("Ctrl+Shift+V", "Paste Advanced (as junction / symbolic link)"),
             ("Ctrl+Shift+N", "New folder"),
             ("Ctrl+Z", "Undo"),
         });

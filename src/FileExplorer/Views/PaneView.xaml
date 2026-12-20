@@ -302,7 +302,14 @@
                   PointerPressed="ItemsList_PointerPressed"
                   PointerMoved="ItemsList_PointerMoved"
                   PointerReleased="ItemsList_PointerReleased"
-                  PointerCaptureLost="ItemsList_PointerReleased" />
+                  PointerCaptureLost="ItemsList_PointerReleased">
+            <!-- Deliberate blank strip after the last item (as Explorer has), so a full listing
+                 always leaves somewhere to right-click for the empty-space menu (Paste, Paste
+                 Advanced, New folder, ...). Transparent, not null, so it's hit-testable. -->
+            <ListView.Footer>
+                <Border Height="72" Background="Transparent" />
+            </ListView.Footer>
+        </ListView>
 
         <!-- Drag-rectangle multi-select overlay - drawn over ItemsList, never intercepts pointer
              input itself (IsHitTestVisible="False"), driven entirely by ItemsList's own pointer events. -->

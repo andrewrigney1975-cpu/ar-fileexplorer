@@ -2082,6 +2082,19 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void PasteAdvancedAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        // Leave Ctrl+Shift+V to a focused text box (search, inline rename, terminal input).
+        if (_activePaneView is not { } pane
+            || FocusManager.GetFocusedElement(Content.XamlRoot) is TextBox or AutoSuggestBox or PasswordBox)
+        {
+            return;
+        }
+
+        args.Handled = true;
+        pane.ShowPasteAdvancedMenu();
+    }
+
     private void SetClipboard(bool isCut)
     {
         if (_viewModel.SelectedTab is not { } tab)
