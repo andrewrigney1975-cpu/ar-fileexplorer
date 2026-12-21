@@ -53,6 +53,10 @@ public sealed partial class PaneView : UserControl
     /// Raised with the selected paths (files and/or folders) when "Convert To..." is picked.
     public event EventHandler<IReadOnlyList<string>>? ConvertRequested;
 
+    /// Raised with a folder path when "Open in Terminal" is picked; MainWindow shows the terminal
+    /// drawer, sets its location there and focuses its input.
+    public event EventHandler<string>? OpenInTerminalRequested;
+
     public PaneView()
     {
         InitializeComponent();
@@ -1893,6 +1897,10 @@ public sealed partial class PaneView : UserControl
             {
                 menu.Items.Add(NewMenuItem("Web Browse From Here...", "", () => WebBrowseRequested?.Invoke(this, folder.FullPath)));
             }
+            if (settings.EnableTerminal)
+            {
+                menu.Items.Add(NewMenuItem("Open in Terminal", string.Empty, () => OpenInTerminalRequested?.Invoke(this, folder.FullPath)));
+            }
 
             if (!EncryptedFolderPathService.IsEncrypted(folder.FullPath))
             {
@@ -2146,6 +2154,10 @@ public sealed partial class PaneView : UserControl
         if (SettingsService.Current.EnableWebBrowse)
         {
             menu.Items.Add(NewMenuItem("Web Browse From Here...", string.Empty, () => WebBrowseRequested?.Invoke(this, ViewModel.CurrentPath)));
+        }
+        if (SettingsService.Current.EnableTerminal)
+        {
+            menu.Items.Add(NewMenuItem("Open in Terminal", string.Empty, () => OpenInTerminalRequested?.Invoke(this, ViewModel.CurrentPath)));
         }
 
         if (BuildRunActionSubMenu(new[] { ViewModel.CurrentPath }) is { } runActions)

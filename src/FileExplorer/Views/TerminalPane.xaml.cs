@@ -45,6 +45,44 @@ public sealed partial class TerminalPane : UserControl
         }
     }
 
+    /// Changes the shell's working directory. Single-quoted literal path so `$`, backticks and
+    /// brackets in folder names are not interpreted by PowerShell.
+    public void SetLocation(string path)
+    {
+        RunCommand($"Set-Location -LiteralPath '{path.Replace("'", "''")}'");
+    }
+
+    /// Moves keyboard focus to the command input. Deferred so it runs after the caller's layout
+    /// change (the drawer row expanding from 0) and after any closing flyout restores its own focus.
+    public void FocusInput()
+    {
+        void TryFocus()
+        {
+            if (InputBox.ActualHeight > 0)
+            {
+                InputBox.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+                return;
+            }
+
+            // Not laid out yet (drawer was collapsed) - focus once it gets a size.
+            void OnSizeChanged(object sender, Microsoft.UI.Xaml.SizeChangedEventArgs e)
+            {
+                if (e.NewSize.Height <= 0)
+                {
+                    return;
+                }
+
+                InputBox.SizeChanged -= OnSizeChanged;
+                _dispatcher.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+                    () => InputBox.Focus(Microsoft.UI.Xaml.FocusState.Programmatic));
+            }
+
+            InputBox.SizeChanged += OnSizeChanged;
+        }
+
+        _dispatcher.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, TryFocus);
+    }
+
     private void StartShell()
     {
         if (_process is not null)

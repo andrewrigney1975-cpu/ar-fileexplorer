@@ -1674,6 +1674,21 @@ public sealed partial class MainWindow : Window
 
         pane.ConvertRequested -= PaneView_ConvertRequested;
         pane.ConvertRequested += PaneView_ConvertRequested;
+
+        pane.OpenInTerminalRequested -= PaneView_OpenInTerminalRequested;
+        pane.OpenInTerminalRequested += PaneView_OpenInTerminalRequested;
+    }
+
+    private void PaneView_OpenInTerminalRequested(object? sender, string folderPath)
+    {
+        if (TerminalToggleButton.IsChecked != true)
+        {
+            TerminalToggleButton.IsChecked = true;
+            TerminalToggleButton_Click(TerminalToggleButton, new RoutedEventArgs());
+        }
+
+        Terminal.SetLocation(folderPath);
+        Terminal.FocusInput();
     }
 
     private async void PaneView_ConvertRequested(object? sender, IReadOnlyList<string> selectionPaths)
@@ -2406,7 +2421,7 @@ public sealed partial class MainWindow : Window
         if (_viewModel.SelectedTab is { } tab)
         {
             var path = tab.ActivePane.CurrentPath;
-            Terminal.RunCommand($"Set-Location -LiteralPath \"{path}\"");
+            Terminal.SetLocation(path);
         }
     }
 
